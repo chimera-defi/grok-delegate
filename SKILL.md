@@ -48,4 +48,4 @@ Include goal, task class (`implement`, `refactor`, `debug`, `migrate`, `architec
 ./scripts/grok_delegate_telemetry.py summary --days 14
 ```
 
-Use `devin-delegate` for browser/sandbox-heavy tasks. Use `kimi-delegate` for cheap bounded research. Details: `references/architecture.md`.
+Use `devin-delegate` for browser/sandbox-heavy tasks. Kimi retired 2026-10-25. Details: `references/architecture.md`.
