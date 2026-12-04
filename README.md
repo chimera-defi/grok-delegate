@@ -1,5 +1,7 @@
 # Grok Delegate
 
+> **Retired 2026-10-27.** We no longer use or maintain this; it stays here for reference.
+
 Delegate bounded coding tasks to Grok Build model via OpenCode integration with envelope/fallback telemetry.
 
 ## Overview
@@ -26,7 +28,7 @@ Grok Delegate provides a structured wrapper around xAI's Grok Build model throug
 3. **Install this skill**:
    ```bash
    # Link to your skills directory
-   ln -s /home/agents/workspace/grok-delegate /home/agents/.agents/skills/grok-delegate
+   ln -s "$PWD" ~/.agents/skills/grok-delegate
    ```
 
 ## Usage
