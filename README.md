@@ -25,10 +25,10 @@ Grok Delegate provides a structured wrapper around xAI's Grok Build model throug
    # - xAI Grok OAuth (Headless / Remote / VPS) → gives a code + URL
    ```
 
-3. **Install this skill**:
+3. **Install this skill from the checkout root**. The setup script creates skill links, configures Git hooks for this checkout, writes the wrapper to `~/.local/bin` and runs an environment check. Make sure `~/.local/bin` is on `PATH`.
    ```bash
-   # Link to your skills directory
-   ln -s "$PWD" ~/.agents/skills/grok-delegate
+   bash setup.sh
+   grok-delegate --help
    ```
 
 ## Usage
@@ -44,8 +44,11 @@ grok-delegate --task "Refactor the user service" --task-class refactor
 ```
 
 ### Using templates
+List templates with `--templates`. Selecting `--template NAME` replaces the task and its class and sends any `{task}` placeholder literally. For a specific bug, supply the description and class directly.
+
 ```bash
-grok-delegate --template fix-bug --task "Login fails when password contains special characters"
+grok-delegate --templates
+grok-delegate --task "Investigate the empty search result on page two" --task-class debug
 ```
 
 ### Interactive mode
@@ -73,11 +76,12 @@ Create a `.grok-delegate.json` file in your repo root for per-repo settings:
 
 ```json
 {
-  "base_timeout_seconds": 90,
   "max_timeout_seconds": 600,
   "large_repo_threshold_files": 20000
 }
 ```
+
+The wrapper scales a 60-second base timeout by task class and repo size. Use `--timeout 90` to override the computed timeout for one task.
 
 ## Authentication
 
@@ -91,7 +95,7 @@ If you encounter authentication errors:
 
 ## Fallback
 
-If Grok Build is unavailable, the delegate automatically falls back to Codex for task completion.
+Authentication failures exit with code 126. A missing OpenCode installation also stops the run. For other nonzero exits or invalid output, the wrapper attempts a fallback with the Codex CLI.
 
 ## Telemetry
 
