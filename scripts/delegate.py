@@ -422,6 +422,10 @@ def build_envelope(task: str, task_class: str, context_file: str | None, workspa
                 envelope["context"] = f.read()
         except Exception:
             pass
+
+    envelope["metrics"]["parent_context_tokens"] = estimate_tokens(
+        task + "\n" + envelope.get("context", "")
+    )
     
     return envelope
 

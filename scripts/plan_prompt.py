@@ -14,7 +14,7 @@ def estimate_tokens(text: str) -> int:
     return max(1, int(len(text.split()) * 1.3))
 
 
-def build_envelope(task: str, task_class: str = "implement") -> dict:
+def build_envelope(task: str, task_class: str = "implement", context_text: str = "") -> dict:
     """Build a structured delegation envelope."""
     envelope = {
         "goal": task,
@@ -43,9 +43,11 @@ def build_envelope(task: str, task_class: str = "implement") -> dict:
             "If auth error, emit manual resume steps and do not fallback."
         ],
         "metrics": {
-            "parent_context_tokens": estimate_tokens(task)
+            "parent_context_tokens": estimate_tokens(task + "\n" + context_text)
         }
     }
+    if context_text:
+        envelope["context"] = context_text
     return envelope
 
 
@@ -57,14 +59,15 @@ def main():
     
     args = parser.parse_args()
     
-    envelope = build_envelope(args.task, args.task_class)
-    
+    context_text = ""
     if args.context_file:
         try:
             with open(args.context_file, 'r') as f:
-                envelope["context"] = f.read()
+                context_text = f.read()
         except Exception as e:
             print(f"Warning: Could not read context file: {e}", file=sys.stderr)
+    
+    envelope = build_envelope(args.task, args.task_class, context_text)
     
     print(json.dumps(envelope, indent=2))
 
