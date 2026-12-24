@@ -180,7 +180,7 @@ def classify_error(rc: int, stderr: str, schema_valid: bool) -> str:
         return "timeout"
     if rc == 127:
         return "opencode_not_found"
-    if detect_auth_error(stderr):
+    if rc != 0 and detect_auth_error(stderr):
         return "auth_error"
     if rc != 0:
         return "provider_error"
@@ -577,7 +577,7 @@ def main() -> int:
     error_type = classify_error(rc, stderr, schema_valid)
     
     # Record telemetry
-    fallback_used = error_type != "unknown" and rc != 0
+    fallback_used = rc != 0 or not schema_valid
     fallback_reason = error_type if fallback_used else ""
     
     # Estimate tokens and costs
