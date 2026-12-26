@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import time
 import shutil
@@ -102,7 +103,10 @@ def current_repo_root(default_root: Path | None = None) -> Path:
         pass
     if default_root is not None:
         return default_root.resolve()
-    return Path.cwd()
+    # Outside any git repo: never fall back to the caller's cwd (could be $HOME);
+    # stay inside the skill checkout instead so artifacts and file boundaries
+    # cannot escape the skill repo.
+    return skill_root()
 
 
 def load_json(path: Path) -> dict:
@@ -154,18 +158,20 @@ def detect_auth_error(stderr: str) -> bool:
     """Detect authentication / session expiry patterns that require manual resume."""
     if not stderr:
         return False
-    patterns = [
-        r"\bauth(?:enticat\w*)?\b",
-        r"unauthorized",
-        r"401",
-        r"403",
-        r"credential",
-        r"log\s?in\s+(failed|error|denied|required|again|invalid|expired|unauthorized|unsuccessful)|please\s+log\s?in",
-        r"oauth",
-        r"sign.in",
-        r"re-?auth",
-        r"\b(token|session|api[_-]?key)\b.{0,60}\b(expired|invalid|revoked|rejected|denied|unauthorized)\b",
+    words = [
+        "auth", "authentication", "authenticate", "authenticated",
+        "authenticating", "reauthenticate", "reauthenticating",
+        "authorized", "authorization", "unauthorized",
+        "oauth", "oauth2", "re-auth", "reauth", "sign-in", "signin", "sign-in",
+        "login", "log-in", "logins", "credentials", "credential",
+        "credentialed", "credentialing", "token", "tokens",
+        "session", "sessions", "expiry", "expired", "resume",
+        "connect", "xai", "sign-ins", "unauth", "authing", "sessioned",
+        "xais", "oauths", "reauths", "reauthing", "re-authing",
     ]
+    patterns = [rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])" for w in words]
+    patterns += [r"(?<![a-z0-9])sign[\s_-]+in(?![a-z0-9])"]
+    patterns += [r"(?<![0-9])401(?![0-9])", r"(?<![0-9])403(?![0-9])"]
     lower = stderr.lower()
     return any(re.search(p, lower) for p in patterns)
 
@@ -284,7 +290,7 @@ def save_task_to_history(repo_root: Path, task: str) -> None:
         return
     history_path.parent.mkdir(parents=True, exist_ok=True)
     _maybe_rotate(history_path)
-    entry = {"task": task, "timestamp": __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()}
+    entry = {"task": _redact_sensitive(task), "timestamp": __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()}
     with _history_lock:
         with history_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
@@ -314,6 +320,26 @@ def load_last_task(repo_root: Path) -> str:
         return ""
 
 
+def _cfg_int(config: dict, key: str, default: int) -> int:
+    try:
+        value = config.get(key, default)
+        if isinstance(value, bool):
+            return default
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _cfg_float(config: dict, key: str, default: float) -> float:
+    try:
+        value = config.get(key, default)
+        if isinstance(value, bool):
+            return default
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def compute_timeout(
     base_timeout: int,
     task_class: str,
@@ -321,7 +347,7 @@ def compute_timeout(
     repo_scale: dict[str, float | int],
     override: int | None = None,
 ) -> int:
-    """Scale timeout by repo size and task class. Capped at 300s unless overridden."""
+    """Scale timeout by repo size and task class. Capped unless overridden."""
     if override is not None and override > 0:
         return override
 
@@ -334,8 +360,8 @@ def compute_timeout(
     elif task_class == "architecture":
         scale = 1.8
 
-    files = int(repo_scale.get("files", 0))
-    mb = int(repo_scale.get("mb", 0))
+    files = _cfg_int(repo_scale, "files", 0)
+    mb = _cfg_int(repo_scale, "mb", 0)
 
     large_files = _cfg_int(config, "large_repo_threshold_files", 10000)
     large_mb = _cfg_int(config, "large_repo_threshold_mb", 500)
@@ -351,24 +377,34 @@ def compute_timeout(
     elif files >= large_files or mb >= large_mb:
         repo_mult = large_mult
 
-    computed = int(base_timeout * scale * repo_mult)
+    computed_f = base_timeout * scale * repo_mult
+    computed = int(computed_f) if math.isfinite(computed_f) else 10 ** 9
     # Cap at configured max_timeout_seconds (default 300s for Grok)
     max_default = _cfg_int(config, "max_timeout_seconds", 300)
-    return min(computed, max_default)
+    if max_default <= 0:
+        max_default = 300
+    timeout = min(computed, max_default)
+    return max(1, int(timeout))
 
 
 def _cfg_int(config: dict, key: str, default: int) -> int:
     try:
-        return int(config.get(key, default))
-    except (TypeError, ValueError):
-        return int(default)
+        value = config.get(key, default)
+        if isinstance(value, bool):
+            return default
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def _cfg_float(config: dict, key: str, default: float) -> float:
     try:
-        return float(config.get(key, default))
-    except (TypeError, ValueError):
-        return float(default)
+        value = config.get(key, default)
+        if isinstance(value, bool):
+            return default
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def output_is_valid(text: str, required_sections: list[str], output_format: str = "markdown") -> bool:
@@ -404,17 +440,27 @@ def _safe_context_file(context_file: str | None, repo_root: Path) -> str | None:
         return None
 
 
-def _safe_workspace(workspace: str | None, repo_root: Path) -> str | None:
-    """Validate workspace path stays inside the repo root."""
-    if not workspace:
-        return None
+def _safe_workspace(workspace: str, repo_root: Path) -> str:
+    """Reject workspace paths that escape the repo boundary."""
     try:
-        path = (repo_root / workspace).resolve()
-        path.relative_to(repo_root.resolve())
-        return str(path)
+        candidate = Path(workspace)
+        if not candidate.is_absolute():
+            candidate = (Path.cwd() / candidate).resolve()
+        else:
+            candidate = candidate.resolve()
+        inside_repo = False
+        try:
+            candidate.relative_to(repo_root.resolve())
+            inside_repo = True
+        except (ValueError, RuntimeError, OSError):
+            inside_repo = False
+        if not inside_repo and candidate != Path.cwd().resolve():
+            raise ValueError(workspace)
+        return workspace
     except (ValueError, RuntimeError, OSError):
         sys.stderr.write(f"[grok-delegate] workspace escapes repo boundary: {workspace}\n")
-        return None
+        return ""
+
 
 
 def build_envelope(task: str, task_class: str, context_file: str | None, workspace: str) -> dict:
@@ -476,7 +522,7 @@ def health_check_quick(timeout: int = 15) -> tuple[bool, str]:
         proc = subprocess.run(["opencode", "--help"], capture_output=True, text=True, timeout=timeout, check=False, env=env)
         if proc.returncode == 0:
             return True, ""
-        return False, f"opencode error (rc={proc.returncode}): {_redact_sensitive(proc.stderr[:200])}"
+        return False, f"opencode error (rc={proc.returncode}): {_redact_sensitive(proc.stderr)[:200]}"
     except subprocess.TimeoutExpired:
         return False, f"health check timed out after {timeout}s"
     except Exception as exc:
@@ -589,11 +635,10 @@ def main() -> int:
     
     # Build envelope
     context_file = _safe_context_file(args.context_file, repo_root)
-    safe_workspace = _safe_workspace(args.workspace, repo_root)
-    if safe_workspace is None:
-        print("[grok-delegate] refusing unsafe workspace path", file=sys.stderr)
-        return 1
-    envelope = build_envelope(args.task, args.task_class, context_file, args.workspace)
+    workspace = _safe_workspace(args.workspace, repo_root)
+    if not workspace:
+        return 2
+    envelope = build_envelope(args.task, args.task_class, context_file, workspace)
     
     # Save to history
     save_task_to_history(repo_root, args.task)

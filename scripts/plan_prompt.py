@@ -6,10 +6,6 @@ import sys
 from pathlib import Path
 
 
-def script_root() -> Path:
-    return Path(__file__).resolve().parent
-
-
 def estimate_tokens(text: str) -> int:
     return max(1, int(len(text.split()) * 1.3))
 
@@ -69,7 +65,7 @@ def main():
             print(f"Warning: context file escapes working directory: {args.context_file}", file=sys.stderr)
             return 1
         try:
-            with open(candidate, 'r') as f:
+            with open(candidate, 'r', encoding="utf-8") as f:
                 context_text = f.read()
         except Exception as e:
             print(f"Warning: Could not read context file: {e}", file=sys.stderr)
