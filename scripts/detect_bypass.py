@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -62,7 +61,8 @@ def is_false_positive_command(command: str) -> bool:
         r"opencode\.ai",
         r"\bopencode\.(?:py|sh|md|txt|json|jsonl)\b",
         r"(?:cat|ls|cp|mv|rm|touch|chmod|chown|head|tail|less|grep|rg|find|sed|awk|stat|file)\s+[^\s;|&]*opencode\b",
-        r"(?:pip|uv|npm|brew|apt|apt-get|curl|wget)\b[^\n;|&]*\bopencode\b",
+        r"(?:pip|uv|npm|brew|apt|apt-get)\b[^\n;|&]*\b(?:add|install)\b[^\n;|&]*\bopencode\b",
+        r"(?:curl|wget)\b[^\n;|&]*\bopencode\b",
         r"(uv|bun)\s+add\s+opencode\b",
         r"(pip|npm|uv)\s+install\s+opencode",
         r"install\s+opencode\b",
@@ -139,7 +139,7 @@ def detect_bypasses(
     cutoff_ts = cutoff_dt.timestamp()
 
     if claude_sessions_root is None:
-        claude_sessions_root = workspace_root / ".claude" / "projects"
+        claude_sessions_root = Path.home() / ".claude" / "projects"
     session_files = collect_session_files(claude_sessions_root, cutoff_ts) if claude_sessions_root.exists() else []
 
     all_bypasses: list[dict[str, Any]] = []
@@ -182,7 +182,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Detect raw opencode calls bypassing grok-delegate.")
     parser.add_argument("--workspace-root", default=str(Path.home() / "workspace"))
     parser.add_argument("--days", type=int, default=7)
-    parser.add_argument("--claude-sessions", default=None, help="Explicit session ledger directory to scan (default: scoped under workspace-root)")
+    parser.add_argument("--claude-sessions", default=None, help="Session directory to scan (default: ~/.claude/projects)")
     parser.add_argument("--nudge", action="store_true", help="Print human-readable nudge report")
     parser.add_argument("--watch", action="store_true", help="Continuously watch for bypasses")
     parser.add_argument("--watch-interval", type=int, default=60)
@@ -216,12 +216,6 @@ def main() -> int:
     print(text)
     if args.output:
         out = Path(args.output)
-        workspace_root = Path(args.workspace_root).resolve()
-        try:
-            out.resolve().relative_to(workspace_root)
-        except (ValueError, RuntimeError, OSError):
-            print(f"output escapes workspace boundary: {args.output}", file=sys.stderr)
-            return 2
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text + "\n", encoding="utf-8")
     return 0

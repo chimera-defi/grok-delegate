@@ -30,6 +30,7 @@ def test_bypass_corpus(tmp_path):
     must_flag = [
         "opencode --task real",
         "bash -c 'opencode quoted bypass'",
+        "uv run opencode --task t",
         "./opencode --task rel",
         "opencode --task x; grok-delegate --task y",
     ]

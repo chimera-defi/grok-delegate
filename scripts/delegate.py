@@ -103,10 +103,7 @@ def current_repo_root(default_root: Path | None = None) -> Path:
         pass
     if default_root is not None:
         return default_root.resolve()
-    # Outside any git repo: never fall back to the caller's cwd (could be $HOME);
-    # stay inside the skill checkout instead so artifacts and file boundaries
-    # cannot escape the skill repo.
-    return skill_root()
+    return Path.cwd()
 
 
 def load_json(path: Path) -> dict:
@@ -387,26 +384,6 @@ def compute_timeout(
     return max(1, int(timeout))
 
 
-def _cfg_int(config: dict, key: str, default: int) -> int:
-    try:
-        value = config.get(key, default)
-        if isinstance(value, bool):
-            return default
-        return int(value)
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
-def _cfg_float(config: dict, key: str, default: float) -> float:
-    try:
-        value = config.get(key, default)
-        if isinstance(value, bool):
-            return default
-        return float(value)
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
 def output_is_valid(text: str, required_sections: list[str], output_format: str = "markdown") -> bool:
     if not text.strip():
         return False
@@ -438,26 +415,6 @@ def _safe_context_file(context_file: str | None, repo_root: Path) -> str | None:
     except (ValueError, RuntimeError):
         sys.stderr.write(f"[grok-delegate] context-file escapes repo boundary: {context_file}\n")
         return None
-
-
-def _safe_workspace(workspace: str, repo_root: Path) -> str:
-    """Reject workspace paths that escape the repo boundary."""
-    try:
-        resolved_root = repo_root.resolve()
-        candidate = Path(workspace)
-        if not candidate.is_absolute():
-            candidate = (resolved_root / candidate).resolve()
-        else:
-            candidate = candidate.resolve()
-        try:
-            candidate.relative_to(resolved_root)
-        except (ValueError, RuntimeError, OSError):
-            raise ValueError(workspace)
-        return workspace
-    except (ValueError, RuntimeError, OSError):
-        sys.stderr.write(f"[grok-delegate] workspace escapes repo boundary: {workspace}\n")
-        return ""
-
 
 
 def build_envelope(task: str, task_class: str, context_file: str | None, workspace: str) -> dict:
@@ -612,6 +569,9 @@ def main() -> int:
         if not task:
             print("No previous task found in history.", file=sys.stderr)
             return 1
+        if "<REDACTED>" in task:
+            print("The last task held a secret, which history does not keep. Pass it again with --task.", file=sys.stderr)
+            return 1
         args.task = task
     
     if args.template:
@@ -632,10 +592,7 @@ def main() -> int:
     
     # Build envelope
     context_file = _safe_context_file(args.context_file, repo_root)
-    workspace = _safe_workspace(args.workspace, repo_root)
-    if not workspace:
-        return 2
-    envelope = build_envelope(args.task, args.task_class, context_file, workspace)
+    envelope = build_envelope(args.task, args.task_class, context_file, args.workspace)
     
     # Save to history
     save_task_to_history(repo_root, args.task)
