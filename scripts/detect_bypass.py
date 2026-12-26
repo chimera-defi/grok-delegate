@@ -107,15 +107,16 @@ def parse_bypasses_claude(path: Path) -> list[dict[str, Any]]:
             command = item.get("input", {}).get("command", "")
             if not isinstance(command, str):
                 continue
-            masked = mask_delegate_task_args(command)
             hit = False
-            for segment in re.split(r"[;&|\n]+", masked):
+            # Split on shell separators outside quotes, so a quoted task stays whole.
+            for segment in re.findall(r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|[^;&|\n"']|["'])+""", command):
                 segment = re.sub(r"(^|\s)#.*$", r"\g<1>", segment)
                 if not segment.strip():
                     continue
                 if is_false_positive_command(segment):
                     continue
-                if GROK_SUBAGENT_RE.search(segment):
+                masked = mask_delegate_task_args(segment)
+                if GROK_SUBAGENT_RE.search(masked):
                     hit = True
                     break
             if hit:

@@ -35,6 +35,7 @@ def test_bypass_corpus(tmp_path):
     ]
     must_not_flag = [
         "grok-delegate --task 'run opencode on X'",
+        'grok-delegate --task "fix; opencode run"',
         "git log --grep opencode",
         "curl -fsSL https://opencode.ai/install | bash",
         "cat ./opencode.sh",

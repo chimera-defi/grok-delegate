@@ -443,18 +443,15 @@ def _safe_context_file(context_file: str | None, repo_root: Path) -> str | None:
 def _safe_workspace(workspace: str, repo_root: Path) -> str:
     """Reject workspace paths that escape the repo boundary."""
     try:
+        resolved_root = repo_root.resolve()
         candidate = Path(workspace)
         if not candidate.is_absolute():
-            candidate = (Path.cwd() / candidate).resolve()
+            candidate = (resolved_root / candidate).resolve()
         else:
             candidate = candidate.resolve()
-        inside_repo = False
         try:
-            candidate.relative_to(repo_root.resolve())
-            inside_repo = True
+            candidate.relative_to(resolved_root)
         except (ValueError, RuntimeError, OSError):
-            inside_repo = False
-        if not inside_repo and candidate != Path.cwd().resolve():
             raise ValueError(workspace)
         return workspace
     except (ValueError, RuntimeError, OSError):
