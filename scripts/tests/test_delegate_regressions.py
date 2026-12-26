@@ -65,6 +65,16 @@ def test_ci_alert_gate_command_parses(tmp_path, monkeypatch):
     assert telemetry.main() == 0
 
 
+def test_repo_root_fallback_without_git(monkeypatch):
+    telemetry = _load("grok_delegate_telemetry")
+
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(telemetry.subprocess, "run", no_git)
+    assert telemetry.repo_root_from_script() == ROOT
+
+
 def test_codex_fallback_passes_task_after_option_terminator(tmp_path, monkeypatch):
     delegate = _load("delegate")
     monkeypatch.setattr(delegate, "current_repo_root", lambda default_root=None: tmp_path)
