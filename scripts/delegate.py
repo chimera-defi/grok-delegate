@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tokens_saved import resolve_parent_tokens, estimated_tokens_saved as compute_tokens_saved
-from grok_delegate_telemetry import _maybe_rotate
+from grok_delegate_telemetry import _maybe_rotate, artifact_path
 
 
 def script_root() -> Path:
@@ -273,9 +273,19 @@ def _redact_sensitive(text: str) -> str:
     return text
 
 
+def _history_path(repo_root: Path) -> Path | None:
+    try:
+        return artifact_path(repo_root, "history.jsonl")
+    except ValueError as exc:
+        sys.stderr.write(f"[grok-delegate] refusing unsafe history path: {exc}\n")
+        return None
+
+
 def save_task_to_history(repo_root: Path, task: str) -> None:
     """Append task to local history file for --last support."""
-    history_path = repo_root / "artifacts" / "grok-delegate" / "history.jsonl"
+    history_path = _history_path(repo_root)
+    if history_path is None:
+        return
     history_path.parent.mkdir(parents=True, exist_ok=True)
     _maybe_rotate(history_path)
     entry = {"task": task, "timestamp": __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()}
@@ -286,8 +296,8 @@ def save_task_to_history(repo_root: Path, task: str) -> None:
 
 def load_last_task(repo_root: Path) -> str:
     """Load the most recent task from history. Tolerates corrupted tail lines."""
-    history_path = repo_root / "artifacts" / "grok-delegate" / "history.jsonl"
-    if not history_path.exists():
+    history_path = _history_path(repo_root)
+    if history_path is None or not history_path.exists():
         return ""
     try:
         lines = history_path.read_text(encoding="utf-8", errors="ignore").strip().splitlines()
@@ -649,7 +659,7 @@ def main() -> int:
             _fb_model = config.get("fallback_model")
             if _fb_model and str(_fb_model).strip().lower() not in ("default", "spark", "null", "none"):
                 codex_cmd += ["--model", str(_fb_model)]
-            codex_cmd.append(args.task)
+            codex_cmd.extend(["--", args.task])
             codex_proc = subprocess.run(codex_cmd, capture_output=True, text=True, timeout=timeout * 2)
             print(codex_proc.stdout)
             if codex_proc.stderr:
