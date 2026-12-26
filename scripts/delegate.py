@@ -155,8 +155,7 @@ def detect_auth_error(stderr: str) -> bool:
     if not stderr:
         return False
     patterns = [
-        r"auth",
-        r"authentication",
+        r"\bauth(?:enticat\w*)?\b",
         r"unauthorized",
         r"401",
         r"403",
@@ -259,10 +258,10 @@ _history_lock = threading.Lock()
 def _redact_sensitive(text: str) -> str:
     """Strip likely tokens/secrets from stderr before persisting to telemetry."""
     patterns = [
-        (r"(?i)(bearer\s+)[a-z0-9_\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(token[=:]\s*)[a-z0-9_\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(api[_\-]?key[=:]\s*)[a-z0-9_\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(session[=:]\s*)[a-z0-9_\-]{20,}", r"\1<REDACTED>"),
+        (r"(?i)(bearer\s+)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
+        (r"(?i)(token[=:]\s*)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
+        (r"(?i)(api[_\-]?key[=:]\s*)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
+        (r"(?i)(session[=:]\s*)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
         (r"(?i)(signature[=:]\s*)0x[a-f0-9]{20,}", r"\1<REDACTED>"),
     ]
     for pat, repl in patterns:

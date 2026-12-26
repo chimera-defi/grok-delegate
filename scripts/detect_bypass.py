@@ -11,16 +11,22 @@ from pathlib import Path
 from typing import Any
 
 
+# Match only at command position, allowing env assignments and common wrappers.
+_CMD_PREFIX = (
+    r"(?:^|[;&|\n])\s*"
+    r"(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|sudo|env|time|command|exec|xargs|nohup|nice|timeout|-\S+|\d+)\s+)*"
+)
+
 # Pattern matching legitimate grok-delegate wrapper invocations.
 DELEGATE_CMD_RE = re.compile(
-    r"(?:^|[;&|\n]\s*|\bsudo\s+|\benv\s+)(?:\./)?(?:skills/grok-delegate/scripts/delegate\.py|grok-delegate)(?:\s|$)",
+    _CMD_PREFIX + r"(?:\./)?(?:skills/grok-delegate/scripts/delegate\.py|grok-delegate)(?:\s|$)",
     re.IGNORECASE,
 )
 
 # Pattern matching raw opencode calls — only when actually invoked, not when
 # the name appears as a path argument or inside a string literal.
 GROK_SUBAGENT_RE = re.compile(
-    r"(?:^|[;&|\n]\s*|\bsudo\s+|\benv\s+)(?:\./)?opencode(?=\s|$)",
+    _CMD_PREFIX + r"(?:\./)?opencode(?=\s|$)",
 )
 
 
