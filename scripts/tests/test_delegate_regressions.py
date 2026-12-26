@@ -63,3 +63,26 @@ def test_ci_alert_gate_command_parses(tmp_path, monkeypatch):
         "--alert", "--fallback-threshold", "0.5", "--auth-threshold", "0.1",
     ])
     assert telemetry.main() == 0
+
+
+def test_codex_fallback_passes_task_after_option_terminator(tmp_path, monkeypatch):
+    delegate = _load("delegate")
+    monkeypatch.setattr(delegate, "current_repo_root", lambda default_root=None: tmp_path)
+    monkeypatch.setattr(delegate, "estimate_repo_scale", lambda root: {"files": 0, "mb": 0})
+    monkeypatch.setattr(delegate, "save_task_to_history", lambda root, task: None)
+    monkeypatch.setattr(delegate, "record_telemetry", lambda **kwargs: None)
+    monkeypatch.setattr(delegate, "call_opencode", lambda task, timeout: (0, "no headings", "", 1.0))
+    real_run = subprocess.run
+    codex_cmd = []
+
+    def fake_run(cmd, *args, **kwargs):
+        if cmd and cmd[0] == "codex":
+            codex_cmd.extend(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "codex output", "")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(delegate.subprocess, "run", fake_run)
+    task = "--dangerously-bypass-approvals-and-sandbox"
+    monkeypatch.setattr(sys, "argv", ["delegate.py", f"--task={task}", "--task-class", "research"])
+    assert delegate.main() == 0
+    assert codex_cmd == ["codex", "exec", "--", task]

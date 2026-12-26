@@ -29,8 +29,18 @@ def repo_root_from_script() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
+def artifact_path(repo_root: Path, filename: str) -> Path:
+    """Return a repo-local artifact path, rejecting symlink escapes outside the repo."""
+    candidate = repo_root / "artifacts" / "grok-delegate" / filename
+    try:
+        candidate.resolve().relative_to(repo_root.resolve())
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise ValueError(f"artifact path escapes repo boundary: {candidate}") from exc
+    return candidate
+
+
 def events_path(repo_root: Path) -> Path:
-    return repo_root / "artifacts" / "grok-delegate" / "events.jsonl"
+    return artifact_path(repo_root, "events.jsonl")
 
 
 def _maybe_rotate(path: Path, max_bytes: int = 10_485_760) -> None:
@@ -270,11 +280,20 @@ def main() -> int:
             "estimated_savings_usd": args.estimated_savings_usd,
             "meta": meta,
         }
-        record_event(root, payload)
-        print(json.dumps({"ok": True, "path": str(events_path(root))}, indent=2))
+        try:
+            record_event(root, payload)
+            path = events_path(root)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps({"ok": True, "path": str(path)}, indent=2))
         return 0
 
-    events = load_events(root, days=args.days, task_class=args.task_class, status=args.status, model=args.model)
+    try:
+        events = load_events(root, days=args.days, task_class=args.task_class, status=args.status, model=args.model)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     data = summarize(events)
     print(json.dumps(data, indent=2))
 
