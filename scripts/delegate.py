@@ -117,10 +117,12 @@ def load_repo_config(repo_root: Path, config: dict) -> dict:
     if repo_config_path.exists():
         try:
             overrides = json.loads(repo_config_path.read_text(encoding="utf-8"))
+            if not isinstance(overrides, dict):
+                return config
             merged = dict(config)
             merged.update(overrides)
             return merged
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError, AttributeError):
             pass
     return config
 
@@ -158,17 +160,12 @@ def detect_auth_error(stderr: str) -> bool:
         r"unauthorized",
         r"401",
         r"403",
-        r"session",
-        r"expired",
-        r"token",
         r"credential",
-        r"login",
+        r"log\s?in\s+(failed|error|denied|required|again|invalid|expired|unauthorized|unsuccessful)|please\s+log\s?in",
         r"oauth",
         r"sign.in",
-        r"resume",
-        r"re-auth",
-        r"connect",
-        r"xai",
+        r"re-?auth",
+        r"\b(token|session|api[_-]?key)\b.{0,60}\b(expired|invalid|revoked|rejected|denied|unauthorized)\b",
     ]
     lower = stderr.lower()
     return any(re.search(p, lower) for p in patterns)
@@ -341,13 +338,13 @@ def compute_timeout(
     files = int(repo_scale.get("files", 0))
     mb = int(repo_scale.get("mb", 0))
 
-    large_files = int(config.get("large_repo_threshold_files", 10000))
-    large_mb = int(config.get("large_repo_threshold_mb", 500))
-    large_mult = float(config.get("large_repo_timeout_multiplier", 2.0))
+    large_files = _cfg_int(config, "large_repo_threshold_files", 10000)
+    large_mb = _cfg_int(config, "large_repo_threshold_mb", 500)
+    large_mult = _cfg_float(config, "large_repo_timeout_multiplier", 2.0)
 
-    xlarge_files = int(config.get("xlarge_repo_threshold_files", 50000))
-    xlarge_mb = int(config.get("xlarge_repo_threshold_mb", 1000))
-    xlarge_mult = float(config.get("xlarge_repo_timeout_multiplier", 3.0))
+    xlarge_files = _cfg_int(config, "xlarge_repo_threshold_files", 50000)
+    xlarge_mb = _cfg_int(config, "xlarge_repo_threshold_mb", 1000)
+    xlarge_mult = _cfg_float(config, "xlarge_repo_timeout_multiplier", 3.0)
 
     repo_mult = 1.0
     if files >= xlarge_files or mb >= xlarge_mb:
@@ -357,8 +354,22 @@ def compute_timeout(
 
     computed = int(base_timeout * scale * repo_mult)
     # Cap at configured max_timeout_seconds (default 300s for Grok)
-    max_default = int(config.get("max_timeout_seconds", 300))
+    max_default = _cfg_int(config, "max_timeout_seconds", 300)
     return min(computed, max_default)
+
+
+def _cfg_int(config: dict, key: str, default: int) -> int:
+    try:
+        return int(config.get(key, default))
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def _cfg_float(config: dict, key: str, default: float) -> float:
+    try:
+        return float(config.get(key, default))
+    except (TypeError, ValueError):
+        return float(default)
 
 
 def output_is_valid(text: str, required_sections: list[str], output_format: str = "markdown") -> bool:
@@ -391,6 +402,19 @@ def _safe_context_file(context_file: str | None, repo_root: Path) -> str | None:
         return str(path)
     except (ValueError, RuntimeError):
         sys.stderr.write(f"[grok-delegate] context-file escapes repo boundary: {context_file}\n")
+        return None
+
+
+def _safe_workspace(workspace: str | None, repo_root: Path) -> str | None:
+    """Validate workspace path stays inside the repo root."""
+    if not workspace:
+        return None
+    try:
+        path = (repo_root / workspace).resolve()
+        path.relative_to(repo_root.resolve())
+        return str(path)
+    except (ValueError, RuntimeError, OSError):
+        sys.stderr.write(f"[grok-delegate] workspace escapes repo boundary: {workspace}\n")
         return None
 
 
@@ -453,7 +477,7 @@ def health_check_quick(timeout: int = 15) -> tuple[bool, str]:
         proc = subprocess.run(["opencode", "--help"], capture_output=True, text=True, timeout=timeout, check=False, env=env)
         if proc.returncode == 0:
             return True, ""
-        return False, f"opencode error (rc={proc.returncode}): {proc.stderr[:200]}"
+        return False, f"opencode error (rc={proc.returncode}): {_redact_sensitive(proc.stderr[:200])}"
     except subprocess.TimeoutExpired:
         return False, f"health check timed out after {timeout}s"
     except Exception as exc:
@@ -566,6 +590,10 @@ def main() -> int:
     
     # Build envelope
     context_file = _safe_context_file(args.context_file, repo_root)
+    safe_workspace = _safe_workspace(args.workspace, repo_root)
+    if safe_workspace is None:
+        print("[grok-delegate] refusing unsafe workspace path", file=sys.stderr)
+        return 1
     envelope = build_envelope(args.task, args.task_class, context_file, args.workspace)
     
     # Save to history
@@ -649,7 +677,7 @@ def main() -> int:
     if stdout:
         print(stdout)
     if stderr:
-        print(stderr, file=sys.stderr)
+        print(_redact_sensitive(stderr), file=sys.stderr)
     
     # Fallback to Codex on failure
     if rc != 0 or not schema_valid:
@@ -657,13 +685,14 @@ def main() -> int:
         try:
             codex_cmd = ["codex", "exec"]
             _fb_model = config.get("fallback_model")
-            if _fb_model and str(_fb_model).strip().lower() not in ("default", "spark", "null", "none"):
-                codex_cmd += ["--model", str(_fb_model)]
+            _fb_str = str(_fb_model).strip() if _fb_model else ""
+            if _fb_str and _fb_str.lower() not in ("default", "spark", "null", "none") and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", _fb_str):
+                codex_cmd += ["--model", _fb_str]
             codex_cmd.extend(["--", args.task])
             codex_proc = subprocess.run(codex_cmd, capture_output=True, text=True, timeout=timeout * 2)
             print(codex_proc.stdout)
             if codex_proc.stderr:
-                print(codex_proc.stderr, file=sys.stderr)
+                print(_redact_sensitive(codex_proc.stderr), file=sys.stderr)
             return codex_proc.returncode
         except Exception as e:
             print(f"[grok-delegate] Fallback to Codex also failed: {e}", file=sys.stderr)
