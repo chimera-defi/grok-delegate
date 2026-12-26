@@ -123,7 +123,7 @@ def _safe_int(value: Any) -> int:
         return value
     try:
         return int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
