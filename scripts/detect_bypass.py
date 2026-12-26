@@ -13,14 +13,14 @@ from typing import Any
 
 # Pattern matching legitimate grok-delegate wrapper invocations.
 DELEGATE_CMD_RE = re.compile(
-    r"(?:^|\s)(?:\./)?(?:skills/grok-delegate/scripts/delegate\.py|grok-delegate)(?:\s|$)",
+    r"(?:^|[;&|\n]\s*|\bsudo\s+|\benv\s+)(?:\./)?(?:skills/grok-delegate/scripts/delegate\.py|grok-delegate)(?:\s|$)",
     re.IGNORECASE,
 )
 
 # Pattern matching raw opencode calls — only when actually invoked, not when
 # the name appears as a path argument or inside a string literal.
 GROK_SUBAGENT_RE = re.compile(
-    r"(?:^|\s)opencode\b",
+    r"(?:^|[;&|\n]\s*|\bsudo\s+|\benv\s+)(?:\./)?opencode(?=\s|$)",
 )
 
 
