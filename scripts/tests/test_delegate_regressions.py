@@ -65,6 +65,19 @@ def test_ci_alert_gate_command_parses(tmp_path, monkeypatch):
     assert telemetry.main() == 0
 
 
+@pytest.mark.parametrize("scale", [{"files": "inf"}, {"mb": float("-inf")}])
+def test_summary_treats_infinite_repo_counts_as_zero(scale):
+    telemetry = _load("grok_delegate_telemetry")
+    summary = telemetry.summarize([{
+        "event": "delegate_invocation",
+        "fallback_reason": "timeout",
+        "meta": {"repo_scale": scale},
+    }])
+    assert summary["timeouts"] == 1
+    assert summary["timeouts_in_large_repos"] == 0
+    assert summary["repo_scale_distribution"] == {"normal": 1}
+
+
 def test_repo_root_fallback_without_git(monkeypatch):
     telemetry = _load("grok_delegate_telemetry")
 

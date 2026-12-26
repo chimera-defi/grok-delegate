@@ -116,6 +116,17 @@ def load_events(repo_root: Path, days: int | None = None, task_class: str | None
     return events
 
 
+def _safe_int(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, int):
+        return value
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
     by_status = Counter()
     by_task_class = Counter()
@@ -156,8 +167,8 @@ def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
             timeouts += 1
             repo_scale = meta.get("repo_scale") if isinstance(meta, dict) else {}
             if isinstance(repo_scale, dict):
-                files = int(repo_scale.get("files", 0))
-                mb = int(repo_scale.get("mb", 0))
+                files = _safe_int(repo_scale.get("files"))
+                mb = _safe_int(repo_scale.get("mb"))
                 if files >= 10000 or mb >= 500:
                     timeout_by_large_repo += 1
         if str(ev.get("fallback_reason", "")) == "auth_error":
@@ -165,7 +176,7 @@ def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
 
         repo_scale = meta.get("repo_scale") if isinstance(meta, dict) else {}
         if isinstance(repo_scale, dict):
-            files = int(repo_scale.get("files", 0))
+            files = _safe_int(repo_scale.get("files"))
             if files >= 50000:
                 by_repo_scale["xlarge"] += 1
             elif files >= 10000:
