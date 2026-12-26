@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import time
 import shutil
@@ -117,10 +118,12 @@ def load_repo_config(repo_root: Path, config: dict) -> dict:
     if repo_config_path.exists():
         try:
             overrides = json.loads(repo_config_path.read_text(encoding="utf-8"))
+            if not isinstance(overrides, dict):
+                return config
             merged = dict(config)
             merged.update(overrides)
             return merged
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError, AttributeError):
             pass
     return config
 
@@ -152,24 +155,20 @@ def detect_auth_error(stderr: str) -> bool:
     """Detect authentication / session expiry patterns that require manual resume."""
     if not stderr:
         return False
-    patterns = [
-        r"auth",
-        r"authentication",
-        r"unauthorized",
-        r"401",
-        r"403",
-        r"session",
-        r"expired",
-        r"token",
-        r"credential",
-        r"login",
-        r"oauth",
-        r"sign.in",
-        r"resume",
-        r"re-auth",
-        r"connect",
-        r"xai",
+    words = [
+        "auth", "authentication", "authenticate", "authenticated",
+        "authenticating", "reauthenticate", "reauthenticating",
+        "authorized", "authorization", "unauthorized",
+        "oauth", "oauth2", "re-auth", "reauth", "sign-in", "signin", "sign-in",
+        "login", "log-in", "logins", "credentials", "credential",
+        "credentialed", "credentialing", "token", "tokens",
+        "session", "sessions", "expiry", "expired", "resume",
+        "connect", "xai", "sign-ins", "unauth", "authing", "sessioned",
+        "xais", "oauths", "reauths", "reauthing", "re-authing",
     ]
+    patterns = [rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])" for w in words]
+    patterns += [r"(?<![a-z0-9])sign[\s_-]+in(?![a-z0-9])"]
+    patterns += [r"(?<![0-9])401(?![0-9])", r"(?<![0-9])403(?![0-9])"]
     lower = stderr.lower()
     return any(re.search(p, lower) for p in patterns)
 
@@ -262,10 +261,10 @@ _history_lock = threading.Lock()
 def _redact_sensitive(text: str) -> str:
     """Strip likely tokens/secrets from stderr before persisting to telemetry."""
     patterns = [
-        (r"(?i)(bearer\s+)[a-z0-9_\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(token[=:]\s*)[a-z0-9_\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(api[_\-]?key[=:]\s*)[a-z0-9_\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(session[=:]\s*)[a-z0-9_\-]{20,}", r"\1<REDACTED>"),
+        (r"(?i)(bearer\s+)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
+        (r"(?i)(token[=:]\s*)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
+        (r"(?i)(api[_\-]?key[=:]\s*)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
+        (r"(?i)(session[=:]\s*)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
         (r"(?i)(signature[=:]\s*)0x[a-f0-9]{20,}", r"\1<REDACTED>"),
     ]
     for pat, repl in patterns:
@@ -288,7 +287,7 @@ def save_task_to_history(repo_root: Path, task: str) -> None:
         return
     history_path.parent.mkdir(parents=True, exist_ok=True)
     _maybe_rotate(history_path)
-    entry = {"task": task, "timestamp": __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()}
+    entry = {"task": _redact_sensitive(task), "timestamp": __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()}
     with _history_lock:
         with history_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
@@ -318,6 +317,26 @@ def load_last_task(repo_root: Path) -> str:
         return ""
 
 
+def _cfg_int(config: dict, key: str, default: int) -> int:
+    try:
+        value = config.get(key, default)
+        if isinstance(value, bool):
+            return default
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _cfg_float(config: dict, key: str, default: float) -> float:
+    try:
+        value = config.get(key, default)
+        if isinstance(value, bool):
+            return default
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def compute_timeout(
     base_timeout: int,
     task_class: str,
@@ -325,7 +344,7 @@ def compute_timeout(
     repo_scale: dict[str, float | int],
     override: int | None = None,
 ) -> int:
-    """Scale timeout by repo size and task class. Capped at 300s unless overridden."""
+    """Scale timeout by repo size and task class. Capped unless overridden."""
     if override is not None and override > 0:
         return override
 
@@ -338,16 +357,16 @@ def compute_timeout(
     elif task_class == "architecture":
         scale = 1.8
 
-    files = int(repo_scale.get("files", 0))
-    mb = int(repo_scale.get("mb", 0))
+    files = _cfg_int(repo_scale, "files", 0)
+    mb = _cfg_int(repo_scale, "mb", 0)
 
-    large_files = int(config.get("large_repo_threshold_files", 10000))
-    large_mb = int(config.get("large_repo_threshold_mb", 500))
-    large_mult = float(config.get("large_repo_timeout_multiplier", 2.0))
+    large_files = _cfg_int(config, "large_repo_threshold_files", 10000)
+    large_mb = _cfg_int(config, "large_repo_threshold_mb", 500)
+    large_mult = _cfg_float(config, "large_repo_timeout_multiplier", 2.0)
 
-    xlarge_files = int(config.get("xlarge_repo_threshold_files", 50000))
-    xlarge_mb = int(config.get("xlarge_repo_threshold_mb", 1000))
-    xlarge_mult = float(config.get("xlarge_repo_timeout_multiplier", 3.0))
+    xlarge_files = _cfg_int(config, "xlarge_repo_threshold_files", 50000)
+    xlarge_mb = _cfg_int(config, "xlarge_repo_threshold_mb", 1000)
+    xlarge_mult = _cfg_float(config, "xlarge_repo_timeout_multiplier", 3.0)
 
     repo_mult = 1.0
     if files >= xlarge_files or mb >= xlarge_mb:
@@ -355,10 +374,14 @@ def compute_timeout(
     elif files >= large_files or mb >= large_mb:
         repo_mult = large_mult
 
-    computed = int(base_timeout * scale * repo_mult)
+    computed_f = base_timeout * scale * repo_mult
+    computed = int(computed_f) if math.isfinite(computed_f) else 10 ** 9
     # Cap at configured max_timeout_seconds (default 300s for Grok)
-    max_default = int(config.get("max_timeout_seconds", 300))
-    return min(computed, max_default)
+    max_default = _cfg_int(config, "max_timeout_seconds", 300)
+    if max_default <= 0:
+        max_default = 300
+    timeout = min(computed, max_default)
+    return max(1, int(timeout))
 
 
 def output_is_valid(text: str, required_sections: list[str], output_format: str = "markdown") -> bool:
@@ -453,7 +476,7 @@ def health_check_quick(timeout: int = 15) -> tuple[bool, str]:
         proc = subprocess.run(["opencode", "--help"], capture_output=True, text=True, timeout=timeout, check=False, env=env)
         if proc.returncode == 0:
             return True, ""
-        return False, f"opencode error (rc={proc.returncode}): {proc.stderr[:200]}"
+        return False, f"opencode error (rc={proc.returncode}): {_redact_sensitive(proc.stderr)[:200]}"
     except subprocess.TimeoutExpired:
         return False, f"health check timed out after {timeout}s"
     except Exception as exc:
@@ -545,6 +568,9 @@ def main() -> int:
         task = load_last_task(repo_root)
         if not task:
             print("No previous task found in history.", file=sys.stderr)
+            return 1
+        if "<REDACTED>" in task:
+            print("The last task held a secret, which history does not keep. Pass it again with --task.", file=sys.stderr)
             return 1
         args.task = task
     
@@ -649,7 +675,7 @@ def main() -> int:
     if stdout:
         print(stdout)
     if stderr:
-        print(stderr, file=sys.stderr)
+        print(_redact_sensitive(stderr), file=sys.stderr)
     
     # Fallback to Codex on failure
     if rc != 0 or not schema_valid:
@@ -657,13 +683,14 @@ def main() -> int:
         try:
             codex_cmd = ["codex", "exec"]
             _fb_model = config.get("fallback_model")
-            if _fb_model and str(_fb_model).strip().lower() not in ("default", "spark", "null", "none"):
-                codex_cmd += ["--model", str(_fb_model)]
+            _fb_str = str(_fb_model).strip() if _fb_model else ""
+            if _fb_str and _fb_str.lower() not in ("default", "spark", "null", "none") and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", _fb_str):
+                codex_cmd += ["--model", _fb_str]
             codex_cmd.extend(["--", args.task])
             codex_proc = subprocess.run(codex_cmd, capture_output=True, text=True, timeout=timeout * 2)
             print(codex_proc.stdout)
             if codex_proc.stderr:
-                print(codex_proc.stderr, file=sys.stderr)
+                print(_redact_sensitive(codex_proc.stderr), file=sys.stderr)
             return codex_proc.returncode
         except Exception as e:
             print(f"[grok-delegate] Fallback to Codex also failed: {e}", file=sys.stderr)

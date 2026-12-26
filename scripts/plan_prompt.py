@@ -6,10 +6,6 @@ import sys
 from pathlib import Path
 
 
-def script_root() -> Path:
-    return Path(__file__).resolve().parent
-
-
 def estimate_tokens(text: str) -> int:
     return max(1, int(len(text.split()) * 1.3))
 
@@ -61,11 +57,19 @@ def main():
     
     context_text = ""
     if args.context_file:
+        base = Path.cwd().resolve()
         try:
-            with open(args.context_file, 'r') as f:
+            candidate = (base / args.context_file).resolve()
+            candidate.relative_to(base)
+        except (ValueError, RuntimeError, OSError):
+            print(f"Warning: context file escapes working directory: {args.context_file}", file=sys.stderr)
+            return 1
+        try:
+            with open(candidate, 'r', encoding="utf-8") as f:
                 context_text = f.read()
         except Exception as e:
             print(f"Warning: Could not read context file: {e}", file=sys.stderr)
+            return 1
     
     envelope = build_envelope(args.task, args.task_class, context_text)
     
@@ -73,4 +77,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
