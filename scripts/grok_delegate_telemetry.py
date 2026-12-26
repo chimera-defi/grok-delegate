@@ -248,7 +248,7 @@ def main() -> int:
     summary.add_argument("--status", type=str, default=None, help="Filter by status (ok, error, timeout, etc.)")
     summary.add_argument("--model", type=str, default=None, help="Filter by model used")
     summary.add_argument("--alert", action="store_true", help="Exit non-zero if health thresholds exceeded")
-    summary.add_argument("--fallback-threshold", "--fallback_threshold", dest="fallback_threshold", type=float, default=15.0, help="Max acceptable fallback rate %")
+    summary.add_argument("--fallback-threshold", "--fallback_threshold", dest="fallback_threshold", type=float, default=15.0, help="Max acceptable fallback rate %%")
     summary.add_argument("--auth-threshold", "--auth_threshold", dest="auth_threshold", type=float, default=2, help="Max acceptable auth errors")
 
     args = parser.parse_args()
