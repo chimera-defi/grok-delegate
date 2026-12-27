@@ -103,7 +103,9 @@ def current_repo_root(default_root: Path | None = None) -> Path:
         pass
     if default_root is not None:
         return default_root.resolve()
-    return Path.cwd()
+    # Outside any git repo: stay inside the skill checkout so artifact writes
+    # cannot land in the caller's cwd (which may be $HOME or another checkout).
+    return skill_root()
 
 
 def load_json(path: Path) -> dict:
@@ -265,11 +267,22 @@ _history_lock = threading.Lock()
 def _redact_sensitive(text: str) -> str:
     """Strip likely tokens/secrets from stderr before persisting to telemetry."""
     patterns = [
-        (r"(?i)(bearer\s+)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(token[=:]\s*)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(api[_\-]?key[=:]\s*)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(session[=:]\s*)[a-z0-9._~+/=\-]{20,}", r"\1<REDACTED>"),
-        (r"(?i)(signature[=:]\s*)0x[a-f0-9]{20,}", r"\1<REDACTED>"),
+        (r"(?i)(bearer\s+)[a-z0-9._~+/=\-]{3,}", r"\1<REDACTED>"),
+        (r"(?i)(token[=:]\s*)[a-z0-9._~+/=\-]{4,}", r"\1<REDACTED>"),
+        (r"(?i)(api[_\-]?key[=:]\s*)[a-z0-9._~+/=\-]{4,}", r"\1<REDACTED>"),
+        (r"(?i)(session[=:]\s*)[a-z0-9._~+/=\-]{4,}", r"\1<REDACTED>"),
+        (r"(?i)(signature[=:]\s*)0x[a-f0-9]{4,}", r"\1<REDACTED>"),
+        (r"(?i)(password[s]?[=:]\s*)\S+", r"\1<REDACTED>"),
+        (r"(?i)\bpassword[s]?\s+[A-Za-z0-9_\-]{8,}", r"password <REDACTED>"),
+        (r"(?i)(passwd[=:]\s*)\S+", r"\1<REDACTED>"),
+        (r"(?i)(secret[s]?[=:]\s*)\S+", r"\1<REDACTED>"),
+        (r"(?i)(credential[s]?[=:]\s*)\S+", r"\1<REDACTED>"),
+        (r"(?i)(private[_\-]?key[=:]\s*)\S+", r"\1<REDACTED>"),
+        (r"(?i)(authorization[=:]\s*)\S+", r"\1<REDACTED>"),
+        (r"(?i)\bgh[pousr]_[a-z0-9]{8,}", r"<REDACTED>"),
+        (r"(?i)\bsk-[a-z0-9_\-]{8,}", r"<REDACTED>"),
+        (r"(?i)\bxox[baprs]-[a-z0-9\-]{8,}", r"<REDACTED>"),
+        (r"(?i)\bAKIA[0-9A-Z]{16}", r"<REDACTED>"),
     ]
     for pat, repl in patterns:
         text = re.sub(pat, repl, text)
@@ -421,6 +434,22 @@ def _safe_context_file(context_file: str | None, repo_root: Path) -> str | None:
         return None
 
 
+def _safe_workspace(workspace: str, repo_root: Path) -> str:
+    """Reject workspace paths that escape the repo boundary."""
+    try:
+        resolved_root = repo_root.resolve()
+        candidate = Path(workspace)
+        if not candidate.is_absolute():
+            candidate = (resolved_root / candidate).resolve()
+        else:
+            candidate = candidate.resolve()
+        candidate.relative_to(resolved_root)
+        return workspace
+    except (ValueError, RuntimeError, OSError):
+        sys.stderr.write(f"[grok-delegate] workspace escapes repo boundary: {workspace}\n")
+        return ""
+
+
 def build_envelope(task: str, task_class: str, context_file: str | None, workspace: str) -> dict:
     """Build delegation envelope with structured metadata."""
     envelope = {
@@ -455,8 +484,12 @@ def build_envelope(task: str, task_class: str, context_file: str | None, workspa
     
     if context_file:
         try:
-            with open(context_file, 'r') as f:
-                envelope["context"] = f.read()
+            fd = os.open(context_file, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                with os.fdopen(fd, 'r', encoding='utf-8') as f:
+                    envelope["context"] = f.read()
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -596,7 +629,10 @@ def main() -> int:
     
     # Build envelope
     context_file = _safe_context_file(args.context_file, repo_root)
-    envelope = build_envelope(args.task, args.task_class, context_file, args.workspace)
+    workspace = _safe_workspace(args.workspace, repo_root)
+    if not workspace:
+        return 2
+    envelope = build_envelope(args.task, args.task_class, context_file, workspace)
     
     # Save to history
     save_task_to_history(repo_root, args.task)

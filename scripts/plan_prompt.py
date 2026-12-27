@@ -2,6 +2,7 @@
 """Generate structured delegation envelopes for Grok Build."""
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -65,8 +66,12 @@ def main():
             print(f"Warning: context file escapes working directory: {args.context_file}", file=sys.stderr)
             return 1
         try:
-            with open(candidate, 'r', encoding="utf-8") as f:
-                context_text = f.read()
+            fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                with os.fdopen(fd, 'r', encoding="utf-8") as f:
+                    context_text = f.read()
+            except Exception:
+                pass
         except Exception as e:
             print(f"Warning: Could not read context file: {e}", file=sys.stderr)
             return 1

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -172,6 +173,20 @@ def nudge_report(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _inside(path: Path, roots: list[Path]) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    for root in roots:
+        try:
+            resolved.relative_to(root.resolve())
+            return True
+        except (ValueError, RuntimeError, OSError):
+            continue
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Detect raw opencode calls bypassing grok-delegate.")
     parser.add_argument("--workspace-root", default=str(Path.home() / "workspace"))
@@ -182,6 +197,18 @@ def main() -> int:
     parser.add_argument("--watch-interval", type=int, default=60)
     parser.add_argument("--output", help="Write JSON report to file")
     args = parser.parse_args()
+
+    workspace_root = Path(args.workspace_root).resolve()
+    allowed_roots = [workspace_root, Path.home() / ".claude", Path.cwd().resolve()]
+    sessions_arg = Path(args.claude_sessions).resolve() if args.claude_sessions else None
+    if sessions_arg is not None and not _inside(sessions_arg, allowed_roots):
+        print("ERROR: --claude-sessions points outside the workspace, home .claude, or cwd", file=sys.stderr)
+        return 2
+    if args.output:
+        out_candidate = Path(args.output)
+        if not _inside(out_candidate if out_candidate.is_absolute() else Path.cwd() / out_candidate, [workspace_root, Path.cwd().resolve()]):
+            print("ERROR: --output points outside the workspace or cwd", file=sys.stderr)
+            return 2
 
     if args.watch:
         print("[grok-delegate] Watching for bypass calls (Ctrl+C to stop)...")
