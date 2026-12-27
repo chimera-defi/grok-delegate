@@ -170,7 +170,11 @@ def detect_auth_error(stderr: str) -> bool:
     patterns += [r"(?<![a-z0-9])sign[\s_-]+in(?![a-z0-9])"]
     patterns += [r"(?<![0-9])401(?![0-9])", r"(?<![0-9])403(?![0-9])"]
     lower = stderr.lower()
-    return any(re.search(p, lower) for p in patterns)
+    # Provider SDKs name their error classes in camelCase, which hides the
+    # keyword from the word boundaries above: AuthenticationError,
+    # UnauthorizedError, OAuthError, NotAuthenticated. Check the split form too.
+    split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", stderr).lower()
+    return any(re.search(p, lower) or re.search(p, split) for p in patterns)
 
 
 def classify_error(rc: int, stderr: str, schema_valid: bool) -> str:

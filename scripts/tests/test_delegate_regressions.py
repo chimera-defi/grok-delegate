@@ -56,6 +56,14 @@ def test_schema_invalid_fallback_is_recorded_in_telemetry(tmp_path, monkeypatch)
     assert recorded["fallback_reason"] == "schema_invalid"
 
 
+def test_camelcase_provider_auth_errors_are_classified_as_auth():
+    delegate = _load("delegate")
+    for stderr in ("AuthenticationError: please retry", "UnauthorizedError: invalid api key",
+                   "OAuthError: invalid_grant", "Error: NotAuthenticated"):
+        assert delegate.classify_error(1, stderr, False) == "auth_error", stderr
+    assert delegate.classify_error(1, "Connected to local cache", False) == "provider_error"
+
+
 def test_ci_alert_gate_command_parses(tmp_path, monkeypatch):
     telemetry = _load("grok_delegate_telemetry")
     monkeypatch.setattr(sys, "argv", [

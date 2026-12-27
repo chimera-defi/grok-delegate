@@ -39,13 +39,7 @@ def mask_delegate_task_args(command: str) -> str:
     m = DELEGATE_CMD_RE.search(command)
     if not m:
         return command
-    tail = command[m.end():]
-    cut = len(command)
-    for flag in ("--task", "--template"):
-        i = tail.find(flag)
-        if i != -1:
-            cut = min(cut, m.end() + i)
-    return command[:cut]
+    return command[:m.end()]
 
 
 def is_false_positive_command(command: str) -> bool:
